@@ -1,0 +1,766 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Lock, Lightbulb, Clock, Trophy, MessageSquare, X, Play, Home } from 'lucide-react';
+
+const EscapeRoom = () => {
+  const [currentLevel, setCurrentLevel] = useState('home');
+  const [timer, setTimer] = useState(420); // 7 minutes
+  const [hints, setHints] = useState(3);
+  const [userInput, setUserInput] = useState('');
+  const [showAIHelper, setShowAIHelper] = useState(false);
+  const [aiMessages, setAIMessages] = useState([]);
+  const [aiInput, setAIInput] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [safeOpen, setSafeOpen] = useState(false);
+  const [currentHint, setCurrentHint] = useState('');
+  const [hintLevel, setHintLevel] = useState(0);
+  const [gameStarted, setGameStarted] = useState(false);
+  
+  const tickSoundRef = useRef(null);
+  const successSoundRef = useRef(null);
+  const failSoundRef = useRef(null);
+
+  // Timer and sounds
+  useEffect(() => {
+    if (gameStarted && currentLevel !== 'home' && currentLevel !== 'complete' && currentLevel !== 'failed' && timer > 0) {
+      const interval = setInterval(() => {
+        setTimer(prev => {
+          if (prev <= 1) {
+            setCurrentLevel('failed');
+            playFailSound();
+            stopTickSound();
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+      return () => clearInterval(interval);
+    }
+  }, [currentLevel, timer, gameStarted]);
+
+  const playTickSound = () => {
+    if (tickSoundRef.current) {
+      // Load the audio first
+      tickSoundRef.current.load();
+      tickSoundRef.current.loop = true;
+      tickSoundRef.current.volume = 0.3;
+      
+      // Try to play
+      const playPromise = tickSoundRef.current.play();
+      if (playPromise !== undefined) {
+        playPromise
+          .then(() => {
+            console.log('Tick sound started successfully!');
+          })
+          .catch(e => {
+            console.log('Tick sound failed:', e);
+            alert('⚠️ Please enable sound! Click OK then the sound will start.');
+            // Try again after alert
+            tickSoundRef.current.play().catch(err => console.log('Retry failed:', err));
+          });
+      }
+    }
+  };
+
+  const stopTickSound = () => {
+    if (tickSoundRef.current) {
+      tickSoundRef.current.pause();
+      tickSoundRef.current.currentTime = 0;
+    }
+  };
+
+  const playSuccessSound = () => {
+    stopTickSound();
+    if (successSoundRef.current) {
+      successSoundRef.current.volume = 0.6;
+      successSoundRef.current.play().catch(e => console.log('Success sound failed:', e));
+    }
+  };
+
+  const playFailSound = () => {
+    stopTickSound();
+    if (failSoundRef.current) {
+      failSoundRef.current.volume = 0.6;
+      failSoundRef.current.play().catch(e => console.log('Fail sound failed:', e));
+    }
+  };
+
+  const formatTime = (seconds) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  const handleStartGame = () => {
+    setCurrentLevel('intro');
+  };
+
+  const handleBeginGame = () => {
+    setCurrentLevel('level0');
+    setTimer(420);
+    setGameStarted(true);
+    
+    // Force audio to play after user interaction
+    setTimeout(() => {
+      playTickSound();
+    }, 100);
+  };
+
+  const checkAnswer = (level, answer) => {
+    const answers = {
+      level0: 'START',
+      level1: 'HELLO',
+      level2: 'CODE'
+    };
+    
+    if (answer.toUpperCase() === answers[level]) {
+      if (level === 'level0') {
+        setCurrentLevel('level1');
+        setUserInput('');
+        setCurrentHint('');
+        setHintLevel(0);
+      } else if (level === 'level1') {
+        setCurrentLevel('level2');
+        setUserInput('');
+        setSafeOpen(false);
+        setCurrentHint('');
+        setHintLevel(0);
+      } else if (level === 'level2') {
+        setCurrentLevel('complete');
+        playSuccessSound();
+      }
+    } else {
+      alert('❌ Wrong answer! Try again');
+    }
+  };
+
+  const useHint = (level) => {
+    if (hints > 0) {
+      setHints(hints - 1);
+      const allHints = {
+        level0: [
+          '💡 Hint 1: Look at the poster carefully. What word do you see in big yellow letters?',
+          '💡 Hint 2: The word is about beginning something. It has 5 letters and starts with "S".',
+          '💡 Hint 3: The answer is literally written on the poster: S-T-A-R-T!'
+        ],
+        level1: [
+          '💡 Hint 1: The answer is a common greeting word that people say when they meet someone for the first time.',
+          '💡 Hint 2: This word is used in many languages. It starts with "H" and has 5 letters.',
+          '💡 Hint 3: When you answer the phone or meet someone, you often say "_____!" It rhymes with "yellow".'
+        ],
+        level2: [
+          '💡 Hint 1: The answer is what programmers write. It has 4 letters and starts with "C".',
+          '💡 Hint 2: Instructions that computers execute. Think about what you write in Python, Java, C++...',
+          '💡 Hint 3: "Write some ____" or "Run the ____". The word is C-O-D-E!'
+        ]
+      };
+      
+      const currentLevelHints = allHints[level];
+      if (hintLevel < currentLevelHints.length) {
+        setCurrentHint(currentLevelHints[hintLevel]);
+        setHintLevel(hintLevel + 1);
+      }
+    }
+  };
+
+  const sendAIMessage = async () => {
+    if (!aiInput.trim()) return;
+    
+    const userMessage = aiInput;
+    setAIMessages([...aiMessages, { role: 'user', content: userMessage }]);
+    setAiInput('');
+    setIsLoading(true);
+
+    try {
+      const response = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'claude-sonnet-4-20250514',
+          max_tokens: 1000,
+          messages: [
+            {
+              role: 'user',
+              content: `You are an AI helper in an escape room game. The player is stuck on ${currentLevel === 'level0' ? 'Level 0 (Easy poster puzzle)' : currentLevel === 'level1' ? 'Level 1 (Binary to ASCII puzzle)' : 'Level 2 (Finding error names puzzle)'}.
+              
+Give them helpful hints without revealing the direct answer. Be encouraging and guide them through the thought process.
+
+Player's question: ${userMessage}`
+            }
+          ]
+        })
+      });
+
+      const data = await response.json();
+      const aiResponse = data.content[0].text;
+      
+      setAIMessages(prev => [...prev, { role: 'assistant', content: aiResponse }]);
+    } catch (error) {
+      setAIMessages(prev => [...prev, { role: 'assistant', content: 'Sorry, I encountered an error. Try using a hint instead!' }]);
+    }
+    
+    setIsLoading(false);
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-gray-900 via-cyan-900 to-teal-900 text-white p-8">
+      {/* Hidden Audio Elements */}
+      <audio ref={tickSoundRef} preload="auto" src="https://files.catbox.moe/68sgl7.mp3" />
+      <audio ref={successSoundRef} preload="auto" src="https://cdn.pixabay.com/audio/2021/08/04/audio_0625c1539c.mp3" />
+      <audio ref={failSoundRef} preload="auto" src="https://cdn.pixabay.com/audio/2022/03/15/audio_c0c0b3b6ca.mp3" />
+
+      <div className="max-w-6xl mx-auto">
+        {/* Header */}
+        {currentLevel !== 'home' && currentLevel !== 'intro' && currentLevel !== 'complete' && currentLevel !== 'failed' && (
+          <div className="flex justify-between items-center mb-8">
+            <div>
+              <h1 className="text-4xl font-bold flex items-center gap-3 text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-teal-400">
+                <Lock className="text-cyan-400" />
+                AI FOR GOOD
+              </h1>
+              <p className="text-cyan-300 text-sm mt-1">Escape Room Challenge</p>
+            </div>
+            <div className="flex gap-6 items-center">
+              <div className={`flex items-center gap-2 px-4 py-2 rounded-lg border-2 ${timer < 60 ? 'bg-red-900 border-red-500 animate-pulse' : 'bg-cyan-900 border-cyan-500'}`}>
+                <Clock size={20} />
+                <span className="text-xl font-mono">{formatTime(timer)}</span>
+              </div>
+              <div className="flex items-center gap-2 bg-teal-700 border-2 border-teal-400 px-4 py-2 rounded-lg">
+                <Lightbulb size={20} />
+                <span className="text-xl">{hints} Hints</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Home Page */}
+        {currentLevel === 'home' && (
+          <div className="min-h-screen flex items-center justify-center">
+            <div className="bg-gradient-to-br from-gray-800 to-cyan-900 rounded-lg p-12 text-center max-w-2xl border-4 border-cyan-400 shadow-2xl">
+              <div className="mb-8">
+                <Lock className="w-32 h-32 mx-auto text-cyan-400 mb-6 animate-pulse" />
+                <h1 className="text-6xl font-bold mb-4 text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-teal-400">
+                  AI FOR GOOD
+                </h1>
+                <p className="text-3xl text-cyan-300 font-bold mb-2">ESCAPE ROOM</p>
+                <p className="text-xl text-gray-300">Code Breakers Challenge</p>
+                
+                <div className="mt-6 bg-cyan-900 bg-opacity-50 p-4 rounded-lg border-2 border-cyan-500">
+                  <p className="text-cyan-200 text-sm">📍 Building A11 - Imam Abdulrahman Bin Faisal University</p>
+                  <p className="text-cyan-200 text-sm">📅 9-10 December 2024 | 9:00 AM - 1:00 PM</p>
+                </div>
+              </div>
+              
+              <div className="bg-gray-700 bg-opacity-80 p-6 rounded-lg mb-8 text-left border-2 border-cyan-500">
+                <h3 className="text-2xl font-bold mb-4 text-center text-cyan-400">⚠️ CHALLENGE WARNING ⚠️</h3>
+                <p className="text-xl text-center text-gray-300 mb-6">
+                  You are locked in a mysterious AI-powered room. Solve the puzzles to escape before time runs out!
+                </p>
+                <div className="bg-gray-800 p-4 rounded-lg border-2 border-red-500">
+                  <p className="text-lg text-red-400 font-bold text-center">
+                    ⏰ YOU HAVE ONLY 7 MINUTES ⏰
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={handleStartGame}
+                className="bg-gradient-to-r from-cyan-500 to-teal-500 hover:from-cyan-600 hover:to-teal-600 px-12 py-6 rounded-lg text-2xl font-bold transition transform hover:scale-105 flex items-center gap-3 mx-auto shadow-lg shadow-cyan-500/50"
+              >
+                <Play size={32} />
+                START CHALLENGE
+              </button>
+              
+              <p className="text-cyan-300 text-sm mt-6">Powered by AI FOR GOOD Event</p>
+            </div>
+          </div>
+        )}
+
+        {/* Intro/Rules Screen */}
+        {currentLevel === 'intro' && (
+          <div className="bg-gradient-to-br from-gray-800 to-cyan-900 rounded-lg p-12 max-w-4xl mx-auto border-4 border-cyan-400 shadow-2xl shadow-cyan-500/30">
+            <div className="text-center mb-8">
+              <h2 className="text-5xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-teal-400 mb-3">AI FOR GOOD</h2>
+              <h3 className="text-3xl font-bold text-cyan-300">GAME RULES</h3>
+            </div>
+            
+            <div className="bg-gray-700 bg-opacity-80 p-8 rounded-lg mb-8 border-2 border-cyan-500">
+              <h3 className="text-2xl font-bold mb-6 text-cyan-400">📜 How to Play:</h3>
+              <ul className="space-y-4 text-lg text-gray-300">
+                <li className="flex items-start gap-3">
+                  <span className="text-2xl">⏱️</span>
+                  <span><strong className="text-cyan-300">Time Limit:</strong> You have exactly <strong className="text-red-400">7 MINUTES</strong> to complete all 3 levels</span>
+                </li>
+                <li className="flex items-start gap-3">
+                  <span className="text-2xl">🎮</span>
+                  <span><strong className="text-cyan-300">3 Levels:</strong> Easy → Medium → Hard. Each level gets progressively challenging</span>
+                </li>
+                <li className="flex items-start gap-3">
+                  <span className="text-2xl">💡</span>
+                  <span><strong className="text-cyan-300">Hints:</strong> You have 3 hints available. Use them wisely!</span>
+                </li>
+                <li className="flex items-start gap-3">
+                  <span className="text-2xl">🤖</span>
+                  <span><strong className="text-cyan-300">AI Helper:</strong> Click the cyan button for AI-powered guidance</span>
+                </li>
+                <li className="flex items-start gap-3">
+                  <span className="text-2xl">🔍</span>
+                  <span><strong className="text-cyan-300">Look Carefully:</strong> Clues are hidden on walls, objects, and codes in each room</span>
+                </li>
+                <li className="flex items-start gap-3">
+                  <span className="text-2xl">⚠️</span>
+                  <span><strong className="text-cyan-300">Time's Up = Game Over:</strong> If the timer reaches 0:00, you lose!</span>
+                </li>
+              </ul>
+            </div>
+
+            <div className="bg-red-900 border-2 border-red-500 p-6 rounded-lg mb-8">
+              <p className="text-center text-xl text-red-200">
+                <strong className="text-2xl text-cyan-300">🎵 SOUND WARNING:</strong><br/>
+                The timer will make a ticking sound throughout the game. Make sure your volume is on!<br/>
+                <span className="text-sm text-gray-300">(Sound will start when you click BEGIN GAME)</span>
+              </p>
+            </div>
+
+            <div className="text-center">
+              <p className="text-2xl text-cyan-300 mb-6">Are you ready for the AI challenge?</p>
+              <button
+                onClick={handleBeginGame}
+                className="bg-gradient-to-r from-cyan-500 to-teal-500 hover:from-cyan-600 hover:to-teal-600 px-16 py-6 rounded-lg text-3xl font-bold transition transform hover:scale-105 shadow-lg shadow-cyan-500/50"
+              >
+                🚀 BEGIN GAME
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Level 0: Easy */}
+        {currentLevel === 'level0' && (
+          <div className="grid grid-cols-3 gap-6">
+            <div className="col-span-2 bg-gray-800 rounded-lg p-8">
+              <h2 className="text-2xl font-bold mb-6 flex items-center gap-3">
+                <Lock className="text-green-400" />
+                Level 0: The Welcome Message (Easy)
+              </h2>
+              
+              <div className="bg-gray-900 border-4 border-gray-700 rounded-lg p-8 mb-6">
+                <h3 className="text-xl font-bold mb-4 text-center text-purple-400">Poster on the Wall</h3>
+                
+                <div className="bg-gradient-to-br from-blue-900 to-purple-900 rounded-lg p-8 border-4 border-yellow-500">
+                  <div className="text-center mb-6">
+                    <h4 className="text-3xl font-bold text-yellow-300 mb-4">🎮 ESCAPE ROOM GUIDE 🎮</h4>
+                    <p className="text-xl text-gray-300">Welcome to your first challenge!</p>
+                  </div>
+                  
+                  <div className="bg-black bg-opacity-50 p-6 rounded-lg mb-4">
+                    <p className="text-2xl text-center text-white font-bold mb-4">
+                      To begin your journey, enter the word:
+                    </p>
+                    <div className="text-center">
+                      <div className="inline-block bg-yellow-500 text-black px-8 py-4 rounded-lg text-6xl font-black tracking-widest transform hover:scale-105 transition">
+                        START
+                      </div>
+                    </div>
+                  </div>
+                  
+                  <div className="text-center text-gray-300 text-lg">
+                    <p>👆 Type the word you see above to unlock the next level!</p>
+                  </div>
+                </div>
+                
+                <div className="mt-6 bg-green-900 border-2 border-green-500 rounded-lg p-4">
+                  <p className="text-center text-green-200 text-lg">
+                    ✨ <span className="font-bold">Hint:</span> The answer is literally right there on the poster! Just type it.
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-gray-700 p-6 rounded-lg">
+                <h3 className="text-lg font-bold mb-3">Enter the Password:</h3>
+                <div className="flex gap-3">
+                  <input
+                    type="text"
+                    value={userInput}
+                    onChange={(e) => setUserInput(e.target.value)}
+                    placeholder="Type the 5-letter word..."
+                    className="flex-1 px-4 py-3 bg-gray-800 border-2 border-gray-600 rounded-lg focus:border-purple-500 focus:outline-none text-xl"
+                    onKeyPress={(e) => e.key === 'Enter' && checkAnswer('level0', userInput)}
+                  />
+                  <button
+                    onClick={() => checkAnswer('level0', userInput)}
+                    className="bg-purple-600 hover:bg-purple-700 px-6 py-3 rounded-lg font-bold transition"
+                  >
+                    Submit
+                  </button>
+                </div>
+              </div>
+
+              <button
+                onClick={() => useHint('level0')}
+                disabled={hints === 0}
+                className="mt-4 bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-700 hover:to-cyan-700 disabled:bg-gray-600 px-6 py-3 rounded-lg font-bold transition flex items-center gap-2"
+              >
+                <Lightbulb size={20} />
+                Get Hint ({hints} left)
+              </button>
+
+              {currentHint && (
+                <div className="mt-4 bg-yellow-900 border-2 border-yellow-600 rounded-lg p-5">
+                  <p className="text-yellow-100 flex items-start gap-3 text-lg">
+                    <Lightbulb className="flex-shrink-0 mt-1" size={24} />
+                    <span className="font-semibold">{currentHint}</span>
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="bg-gray-800 rounded-lg p-6">
+              <h3 className="text-xl font-bold mb-4">Room Objects</h3>
+              <div className="space-y-4">
+                <div className="bg-gray-700 p-4 rounded-lg">
+                  <h4 className="font-bold mb-2">📋 Large Poster</h4>
+                  <p className="text-sm text-gray-400">A colorful poster with clear instructions</p>
+                </div>
+                <div className="bg-green-700 p-4 rounded-lg border-2 border-green-500">
+                  <h4 className="font-bold mb-2">✨ Difficulty: EASY</h4>
+                  <p className="text-sm text-green-200">Tutorial level - answer is visible!</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Level 1: Binary */}
+        {currentLevel === 'level1' && (
+          <div className="grid grid-cols-3 gap-6">
+            <div className="col-span-2 bg-gray-800 rounded-lg p-8">
+              <h2 className="text-2xl font-bold mb-6 flex items-center gap-3">
+                <Lock className="text-yellow-400" />
+                Level 1: The Binary Message (Medium)
+              </h2>
+              
+              <div className="bg-gray-900 border-4 border-gray-700 rounded-lg p-8 mb-6">
+                <h3 className="text-xl font-bold mb-4 text-center text-purple-400">Message on the Wall</h3>
+                <div className="font-mono text-2xl text-center space-y-2 text-green-400">
+                  <div>01001000</div>
+                  <div>01000101</div>
+                  <div>01001100</div>
+                  <div>01001100</div>
+                  <div>01001111</div>
+                </div>
+                <p className="text-center text-gray-400 mt-4">
+                  "Decipher this message to unlock the next room..."
+                </p>
+              </div>
+
+              <div className="bg-gray-700 p-6 rounded-lg">
+                <h3 className="text-lg font-bold mb-3">Enter the Decoded Message:</h3>
+                <div className="flex gap-3">
+                  <input
+                    type="text"
+                    value={userInput}
+                    onChange={(e) => setUserInput(e.target.value)}
+                    placeholder="Type your answer..."
+                    className="flex-1 px-4 py-3 bg-gray-800 border-2 border-gray-600 rounded-lg focus:border-purple-500 focus:outline-none"
+                    onKeyPress={(e) => e.key === 'Enter' && checkAnswer('level1', userInput)}
+                  />
+                  <button
+                    onClick={() => checkAnswer('level1', userInput)}
+                    className="bg-purple-600 hover:bg-purple-700 px-6 py-3 rounded-lg font-bold transition"
+                  >
+                    Submit
+                  </button>
+                </div>
+              </div>
+
+              <button
+                onClick={() => useHint('level1')}
+                disabled={hints === 0}
+                className="mt-4 bg-yellow-600 hover:bg-yellow-700 disabled:bg-gray-600 px-6 py-3 rounded-lg font-bold transition flex items-center gap-2"
+              >
+                <Lightbulb size={20} />
+                Get Hint ({hints} left)
+              </button>
+
+              {currentHint && (
+                <div className="mt-4 bg-yellow-900 border-2 border-yellow-600 rounded-lg p-5">
+                  <p className="text-yellow-100 flex items-start gap-3 text-lg">
+                    <Lightbulb className="flex-shrink-0 mt-1" size={24} />
+                    <span className="font-semibold">{currentHint}</span>
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="bg-gray-800 rounded-lg p-6">
+              <h3 className="text-xl font-bold mb-4">Room Objects</h3>
+              <div className="space-y-4">
+                <div className="bg-gray-700 p-4 rounded-lg">
+                  <h4 className="font-bold mb-2">📚 CS Book</h4>
+                  <p className="text-sm text-gray-400">About number systems and encoding</p>
+                </div>
+                <div className="bg-gray-700 p-4 rounded-lg">
+                  <h4 className="font-bold mb-2">🖥️ Terminal</h4>
+                  <p className="text-sm text-gray-400">ASCII Table Available</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Level 2: Error Names */}
+        {currentLevel === 'level2' && (
+          <div className="grid grid-cols-3 gap-6">
+            <div className="col-span-2 bg-gray-800 rounded-lg p-8">
+              <h2 className="text-2xl font-bold mb-6 flex items-center gap-3">
+                <Lock className="text-red-400" />
+                Level 2: The Error Code (Hard)
+              </h2>
+              
+              <div className="bg-gray-900 border-4 border-gray-700 rounded-lg p-8 mb-6 max-h-96 overflow-y-auto">
+                <h3 className="text-xl font-bold mb-4 text-center text-purple-400">Programming Errors</h3>
+                <p className="text-center text-yellow-300 mb-4">
+                  🐛 Find the first letter of each error name!
+                </p>
+                <div className="space-y-3">
+                  <div className="bg-gray-800 p-4 rounded-lg border-4 border-green-500">
+                    <div className="flex justify-between items-center mb-2">
+                      <div className="text-green-400 font-bold">✅ Error #1: <span className="text-yellow-300">Casting Error</span></div>
+                      <div className="bg-yellow-500 text-black px-4 py-2 rounded font-bold text-2xl">C</div>
+                    </div>
+                  </div>
+
+                  <div className="bg-gray-800 p-4 rounded-lg border-2 border-red-500">
+                    <div className="flex justify-between items-center mb-2">
+                      <div className="text-red-400 font-bold">❓ Error #2: <span className="text-gray-400">??? Error</span></div>
+                      <div className="bg-gray-600 text-gray-300 px-4 py-2 rounded font-bold text-2xl">?</div>
+                    </div>
+                    <p className="text-yellow-200 text-sm">💡 Hint: ____flow Error (numbers get too big)</p>
+                  </div>
+
+                  <div className="bg-gray-800 p-4 rounded-lg border-2 border-red-500">
+                    <div className="flex justify-between items-center mb-2">
+                      <div className="text-red-400 font-bold">❓ Error #3: <span className="text-gray-400">??? Error</span></div>
+                      <div className="bg-gray-600 text-gray-300 px-4 py-2 rounded font-bold text-2xl">?</div>
+                    </div>
+                    <p className="text-yellow-200 text-sm">💡 Hint: ________ by Zero Error</p>
+                  </div>
+
+                  <div className="bg-gray-800 p-4 rounded-lg border-2 border-red-500">
+                    <div className="flex justify-between items-center mb-2">
+                      <div className="text-red-400 font-bold">❓ Error #4: <span className="text-gray-400">??? Error</span></div>
+                      <div className="bg-gray-600 text-gray-300 px-4 py-2 rounded font-bold text-2xl">?</div>
+                    </div>
+                    <p className="text-yellow-200 text-sm">💡 Hint: _________ Error (variable not found)</p>
+                  </div>
+                </div>
+                <div className="bg-purple-900 border-2 border-purple-500 p-4 rounded-lg mt-4 text-center">
+                  <p className="text-white mb-2">📝 Letters:</p>
+                  <div className="flex justify-center gap-3">
+                    <span className="text-green-400 font-bold text-4xl">C</span>
+                    <span className="text-gray-400 font-bold text-4xl">?</span>
+                    <span className="text-gray-400 font-bold text-4xl">?</span>
+                    <span className="text-gray-400 font-bold text-4xl">?</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-gray-700 p-6 rounded-lg">
+                <h3 className="text-lg font-bold mb-3">Enter the 4-letter word:</h3>
+                <div className="flex gap-3">
+                  <input
+                    type="text"
+                    value={userInput}
+                    onChange={(e) => setUserInput(e.target.value)}
+                    placeholder="Type the word..."
+                    className="flex-1 px-4 py-3 bg-gray-800 border-2 border-gray-600 rounded-lg focus:border-purple-500 focus:outline-none"
+                    onKeyPress={(e) => e.key === 'Enter' && checkAnswer('level2', userInput)}
+                  />
+                  <button
+                    onClick={() => checkAnswer('level2', userInput)}
+                    className="bg-purple-600 hover:bg-purple-700 px-6 py-3 rounded-lg font-bold transition"
+                  >
+                    Submit
+                  </button>
+                </div>
+              </div>
+
+              <button
+                onClick={() => useHint('level2')}
+                disabled={hints === 0}
+                className="mt-4 bg-yellow-600 hover:bg-yellow-700 disabled:bg-gray-600 px-6 py-3 rounded-lg font-bold transition flex items-center gap-2"
+              >
+                <Lightbulb size={20} />
+                Get Hint ({hints} left)
+              </button>
+
+              {currentHint && (
+                <div className="mt-4 bg-yellow-900 border-2 border-yellow-600 rounded-lg p-5">
+                  <p className="text-yellow-100 flex items-start gap-3 text-lg">
+                    <Lightbulb className="flex-shrink-0 mt-1" size={24} />
+                    <span className="font-semibold">{currentHint}</span>
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="bg-gray-800 rounded-lg p-6">
+              <h3 className="text-xl font-bold mb-4">Room Objects</h3>
+              <div className="space-y-4">
+                <div className="bg-gray-700 p-4 rounded-lg">
+                  <h4 className="font-bold mb-2">📝 Note</h4>
+                  <p className="text-sm text-gray-400">Find and fix errors!</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Success Screen */}
+        {currentLevel === 'complete' && (
+          <div className="min-h-screen flex items-center justify-center relative overflow-hidden">
+            {/* Fireworks Animation */}
+            <div className="absolute inset-0 pointer-events-none">
+              <div className="absolute top-20 left-1/4 w-2 h-2 bg-yellow-400 rounded-full animate-ping"></div>
+              <div className="absolute top-40 right-1/3 w-3 h-3 bg-red-400 rounded-full animate-ping" style={{animationDelay: '0.3s'}}></div>
+              <div className="absolute top-60 left-1/2 w-2 h-2 bg-blue-400 rounded-full animate-ping" style={{animationDelay: '0.6s'}}></div>
+              <div className="absolute top-32 right-1/4 w-3 h-3 bg-green-400 rounded-full animate-ping" style={{animationDelay: '0.9s'}}></div>
+              <div className="absolute top-56 left-1/3 w-2 h-2 bg-purple-400 rounded-full animate-ping" style={{animationDelay: '1.2s'}}></div>
+            </div>
+            
+            <div className="bg-gradient-to-br from-green-900 to-blue-900 rounded-lg p-12 text-center max-w-3xl border-4 border-yellow-500 shadow-2xl relative z-10">
+              <Trophy className="w-32 h-32 mx-auto mb-6 text-yellow-400 animate-bounce" />
+              <h2 className="text-6xl font-bold mb-6 text-yellow-300 animate-pulse">🎉 YOU ESCAPED! 🎉</h2>
+              <p className="text-3xl mb-8 text-green-300 font-bold">
+                Congratulations! You solved all the puzzles!
+              </p>
+              
+              <div className="bg-black bg-opacity-50 p-8 rounded-lg mb-8">
+                <p className="text-2xl text-white mb-4">⏱️ Time Remaining:</p>
+                <p className="text-5xl font-bold text-green-400 mb-6">{formatTime(timer)}</p>
+                <p className="text-xl text-gray-300">💡 Hints Used: <span className="text-yellow-400 font-bold">{3 - hints}</span></p>
+              </div>
+
+              <div className="space-y-4">
+                <p className="text-2xl text-yellow-200">✨ You are a true Code Breaker! ✨</p>
+                <p className="text-xl text-gray-300">Your programming skills saved the day!</p>
+              </div>
+
+              <button
+                onClick={() => window.location.reload()}
+                className="mt-8 bg-gradient-to-r from-yellow-500 to-orange-500 hover:from-yellow-600 hover:to-orange-600 px-12 py-4 rounded-lg text-2xl font-bold transition transform hover:scale-105"
+              >
+                🔄 Play Again
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Failed Screen */}
+        {currentLevel === 'failed' && (
+          <div className="min-h-screen flex items-center justify-center">
+            <div className="bg-gradient-to-br from-red-900 to-gray-900 rounded-lg p-12 text-center max-w-3xl border-4 border-red-500 shadow-2xl">
+              <div className="text-9xl mb-6">💀</div>
+              <h2 className="text-6xl font-bold mb-6 text-red-400">TIME'S UP!</h2>
+              <p className="text-3xl mb-8 text-gray-300 font-bold">
+                You Didn't Escape the Room
+              </p>
+              
+              <div className="bg-black bg-opacity-50 p-8 rounded-lg mb-8">
+                <p className="text-2xl text-white mb-4">⏱️ Time Elapsed:</p>
+                <p className="text-5xl font-bold text-red-400 mb-6">7:00</p>
+                <p className="text-xl text-gray-400">The door remains locked...</p>
+              </div>
+
+              <div className="space-y-4 mb-8">
+                <p className="text-2xl text-red-300">😔 Better luck next time!</p>
+                <p className="text-xl text-gray-400">The puzzles were too challenging, but don't give up!</p>
+              </div>
+
+              <button
+                onClick={() => window.location.reload()}
+                className="bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-700 hover:to-orange-700 px-12 py-4 rounded-lg text-2xl font-bold transition transform hover:scale-105"
+              >
+                🔄 Try Again
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* AI Helper Button */}
+                  {currentLevel !== 'home' && currentLevel !== 'intro' && currentLevel !== 'complete' && currentLevel !== 'failed' && (
+          <button
+            onClick={() => setShowAIHelper(!showAIHelper)}
+            className="fixed bottom-8 right-8 bg-gradient-to-r from-cyan-500 to-teal-500 hover:from-cyan-600 hover:to-teal-600 p-4 rounded-full shadow-lg shadow-cyan-500/50 transition z-50 animate-pulse"
+          >
+            <MessageSquare size={32} />
+          </button>
+        )}
+
+        {/* AI Helper Panel */}
+        {showAIHelper && (
+          <div className="fixed bottom-24 right-8 w-96 bg-gray-800 rounded-lg shadow-2xl border-2 border-cyan-400 z-50">
+            <div className="bg-gradient-to-r from-cyan-600 to-teal-600 p-4 rounded-t-lg flex justify-between items-center">
+              <h3 className="font-bold flex items-center gap-2">
+                <MessageSquare size={20} />
+                AI Helper - AI FOR GOOD
+              </h3>
+              <button onClick={() => setShowAIHelper(false)}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-4 h-96 overflow-y-auto bg-gray-900">
+              {aiMessages.length === 0 ? (
+                <p className="text-gray-400 text-center mt-8">
+                  Ask me for help! I'll guide you without giving away the answer.
+                </p>
+              ) : (
+                <div className="space-y-4">
+                  {aiMessages.map((msg, idx) => (
+                    <div
+                      key={idx}
+                      className={`p-3 rounded-lg ${
+                        msg.role === 'user'
+                          ? 'bg-cyan-600 ml-8'
+                          : 'bg-gray-700 mr-8'
+                      }`}
+                    >
+                      <p className="text-sm">{msg.content}</p>
+                    </div>
+                  ))}
+                  {isLoading && (
+                    <div className="bg-gray-700 p-3 rounded-lg mr-8">
+                      <p className="text-sm text-gray-400">Thinking...</p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="p-4 border-t-2 border-gray-700">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={aiInput}
+                  onChange={(e) => setAiInput(e.target.value)}
+                  placeholder="Ask for help..."
+                  className="flex-1 px-3 py-2 bg-gray-900 border border-gray-700 rounded-lg focus:border-cyan-500 focus:outline-none text-sm"
+                  onKeyPress={(e) => e.key === 'Enter' && sendAIMessage()}
+                />
+                <button
+                  onClick={sendAIMessage}
+                  disabled={isLoading}
+                  className="bg-gradient-to-r from-cyan-500 to-teal-500 hover:from-cyan-600 hover:to-teal-600 disabled:bg-gray-600 px-4 py-2 rounded-lg font-bold transition text-sm"
+                >
+                  Send
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default EscapeRoom;
